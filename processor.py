@@ -2,7 +2,12 @@
 processor.py — Text processing, translation, and audio generation module.
 
 All text normalization, translation, TTS generation, and signal processing
-logic lives here. app.py is a thin Streamlit UI layer that imports from this module.
+logic lives here. app.py is a thin Streamlit UI layer that imports from
+this module.
+
+Models used:
+    - Translation: gpt-4o  (chat completions)
+    - TTS:         gpt-4o-mini-tts  (audio speech, supports `instructions`)
 """
 
 import re
@@ -16,7 +21,7 @@ from pydub import AudioSegment
 # Constants
 # ---------------------------------------------------------------------------
 
-# Translation model — update to the latest effective OpenAI model as needed.
+# Translation model — gpt-4o via chat completions for high-quality translation.
 TRANSLATION_MODEL = "gpt-4o"
 
 SUPPORTED_LANGUAGES = [
@@ -63,6 +68,22 @@ EMPHASIS_INSTRUCTION = (
     " For the following text, strongly emphasize and stress every word. "
     "Speak with heightened intensity, conviction, and weight on each syllable."
 )
+
+# ---------------------------------------------------------------------------
+# Pre-compiled Regex Patterns
+# ---------------------------------------------------------------------------
+_RE_SPELL = re.compile(r"\[spell\](.*?)\[/spell\]", re.IGNORECASE)
+_RE_EMAIL = re.compile(r"([a-zA-Z0-9_.+-]+)@([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)")
+_RE_URL = re.compile(r"(https?://[^\s]+)")
+_RE_PHONE = re.compile(r"(?:\+\d{1,2}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}")
+_RE_TIME = re.compile(r"\b(\d{1,2}):(\d{2})(?:\s*(AM|PM|am|pm|a\.m\.|p\.m\.))?\b")
+_RE_CURRENCY = re.compile(r"([$€£])(\d+)(?:\.(\d{2}))?")
+_RE_PERCENT = re.compile(r"(\d+(?:\.\d+)?)%")
+_RE_ORDINAL = re.compile(r"\b(\d+)(st|nd|rd|th)\b")
+_RE_HASHTAG = re.compile(r"#(\w+)")
+_RE_ACRONYM = re.compile(r"\b([A-Z]{2,})(s)?\b")
+_RE_EMPHASIS = re.compile(r"\[emphasis\](.*?)\[/emphasis\]", re.IGNORECASE)
+_RE_PAUSE = re.compile(r"\[pause\]", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -126,23 +147,17 @@ def normalize_text(text):
         word = match.group(1).strip()
         return " ".join(f"{ch}." for ch in word if not ch.isspace())
 
-    text = re.sub(r"\[spell\](.*?)\[/spell\]", spell_word, text, flags=re.IGNORECASE)
+    text = _RE_SPELL.sub(spell_word, text)
 
     # 2. Expand emails — . → dot ONLY within the email match
-    # The domain must end with a letter (not a period) to avoid capturing
-    # trailing sentence punctuation like "alex@example.com."
-    email_pattern = r"([a-zA-Z0-9_.+-]+)@([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)"
-
     def replace_email(match):
         local_part = match.group(1)
         domain_part = match.group(2).replace(".", " dot ")
         return f"{local_part} at {domain_part}"
 
-    text = re.sub(email_pattern, replace_email, text)
+    text = _RE_EMAIL.sub(replace_email, text)
 
     # 3. Expand URLs — . → dot ONLY within the URL match
-    url_pattern = r"(https?://[^\s]+)"
-
     def replace_url(match):
         url = match.group(0)
         url = url.replace("https://", "H T T P S colon slash slash ")
@@ -151,23 +166,18 @@ def normalize_text(text):
         url = url.replace("/", " slash ")
         return url
 
-    text = re.sub(url_pattern, replace_url, text)
+    text = _RE_URL.sub(replace_url, text)
 
     # 4. Expand phone numbers — digit by digit with pauses
-    # Matches: (555) 123-4567, 555-123-4567, 555.123.4567, +1-555-123-4567
-    phone_pattern = r"(?:\+\d{1,2}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}"
-
     def replace_phone(match):
         digits = re.sub(r"[^\d]", "", match.group(0))
         if len(digits) == 10:
-            # Format as 3-3-4
             return (
                 " ".join(digits[:3]) + " ... "
                 + " ".join(digits[3:6]) + " ... "
                 + " ".join(digits[6:])
             )
         elif len(digits) == 11:
-            # Country code + 3-3-4
             return (
                 digits[0] + " ... "
                 + " ".join(digits[1:4]) + " ... "
@@ -176,11 +186,9 @@ def normalize_text(text):
             )
         return " ".join(digits)
 
-    text = re.sub(phone_pattern, replace_phone, text)
+    text = _RE_PHONE.sub(replace_phone, text)
 
     # 5. Expand times — must come before general number processing
-    # "3:00 PM" → "3 o'clock PM", "3:00" → "3 o'clock"
-    # "3:30 PM" → "3 30 PM", "14:00" → "14 hundred hours"
     def replace_time(match):
         hour = match.group(1)
         minute = match.group(2)
@@ -198,16 +206,9 @@ def normalize_text(text):
             spoken += " " + " ".join(period.upper())
         return spoken
 
-    # Match 1:00, 12:30, 14:00, optionally followed by AM/PM
-    text = re.sub(
-        r"\b(\d{1,2}):(\d{2})(?:\s*(AM|PM|am|pm|a\.m\.|p\.m\.))?\b",
-        replace_time,
-        text,
-    )
+    text = _RE_TIME.sub(replace_time, text)
 
     # 6. Expand currency
-    # $5 → "five dollars", $5.99 → "five dollars and ninety-nine cents"
-    # €10 → "ten euros", £20 → "twenty pounds"
     currency_names = {"$": ("dollar", "cents"), "€": ("euro", "cents"), "£": ("pound", "pence")}
 
     def replace_currency(match):
@@ -223,7 +224,7 @@ def normalize_text(text):
                 result += f" and {_num_to_words(cents)} {cent_name}"
         return result
 
-    text = re.sub(r"([$€£])(\d+)(?:\.(\d{2}))?", replace_currency, text)
+    text = _RE_CURRENCY.sub(replace_currency, text)
 
     # 7. Expand percentages — "50%" → "fifty percent"
     def replace_pct(match):
@@ -233,32 +234,28 @@ def normalize_text(text):
             return f"{_num_to_words(int(parts[0]))} point {' '.join(parts[1])} percent"
         return f"{_num_to_words(int(num))} percent"
 
-    text = re.sub(r"(\d+(?:\.\d+)?)%", replace_pct, text)
+    text = _RE_PERCENT.sub(replace_pct, text)
 
     # 8. Expand ordinals — "1st" → "first", "22nd" → "twenty-second"
-    ordinal_pattern = r"\b(\d+)(st|nd|rd|th)\b"
-
     def replace_ordinal(match):
         num = int(match.group(1))
         return _num_to_ordinal(num)
 
-    text = re.sub(ordinal_pattern, replace_ordinal, text)
+    text = _RE_ORDINAL.sub(replace_ordinal, text)
 
     # 9. Expand hashtags — "#trending" → "hashtag trending"
-    text = re.sub(r"#(\w+)", r"hashtag \1", text)
+    text = _RE_HASHTAG.sub(r"hashtag \1", text)
 
     # 10. Expand acronyms (2+ consecutive uppercase letters, optionally plural 's')
-    acronym_pattern = r"\b([A-Z]{2,})(s)?\b"
-
     def replace_acronym(match):
-        core = match.group(1)       # e.g. "URL"
-        plural = match.group(2)     # e.g. "s" or None
+        core = match.group(1)
+        plural = match.group(2)
         spaced = " ".join(list(core))
         if plural:
             spaced += " s"
         return spaced
 
-    text = re.sub(acronym_pattern, replace_acronym, text)
+    text = _RE_ACRONYM.sub(replace_acronym, text)
 
     return text
 
@@ -322,9 +319,6 @@ def _num_to_ordinal(n):
     return _num_to_words(n) + "th"
 
 
-
-
-
 # ---------------------------------------------------------------------------
 # Inline Emphasis Parsing
 # ---------------------------------------------------------------------------
@@ -336,11 +330,10 @@ def _split_emphasis_segments(text):
     Example: "Hello [emphasis]important[/emphasis] world"
       → [(False, "Hello "), (True, "important"), (False, " world")]
     """
-    pattern = r"\[emphasis\](.*?)\[/emphasis\]"
     segments = []
     last_end = 0
 
-    for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+    for match in _RE_EMPHASIS.finditer(text):
         if match.start() > last_end:
             segments.append((False, text[last_end:match.start()]))
         segments.append((True, match.group(1)))
@@ -463,7 +456,7 @@ def process_and_generate(
     normalized = normalize_text(text)
 
     # --- Chunk by [pause] ---
-    chunks = re.split(r"\[pause\]", normalized, flags=re.IGNORECASE)
+    chunks = _RE_PAUSE.split(normalized)
     silence = AudioSegment.silent(duration=int(pause_duration_sec * 1000))
     final_audio = AudioSegment.empty()
     total_chunks = len(chunks)

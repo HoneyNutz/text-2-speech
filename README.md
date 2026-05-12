@@ -1,16 +1,24 @@
 # TTS & Translation Studio
 
-A Streamlit application that converts text to high-fidelity audio using OpenAI's `tts-1-hd` model, with built-in translation to 50+ languages, smart text markup, and optional telephony encoding.
+A Streamlit application that converts text to high-fidelity audio using OpenAI's **`gpt-4o-mini-tts`** model, with built-in translation (via **`gpt-4o`**) to 50+ languages, smart text markup, instruction-based speech styling, and optional telephony encoding.
+
+## Models
+
+| Purpose | Model | Notes |
+|---|---|---|
+| **Text-to-Speech** | `gpt-4o-mini-tts` | Supports the `instructions` parameter for controlling accent, emotion, intonation, tone, whispering, and more. |
+| **Translation** | `gpt-4o` | Used via chat completions with `temperature=0.3` for high-quality, deterministic translations. Preserves all markup tags during translation. |
 
 ## Features
 
-- **Translation Engine** — Translate text to 50+ languages via OpenAI before synthesis.
-- **Speaker Voices** — Alloy, Echo, Fable, Onyx, Nova, Shimmer.
-- **Speed Control** — 0.5x to 2.0x speaking rate.
+- **Speech Style Control** — Natural language instructions for the TTS model. Choose from 10 built-in presets (Default, Warm & Friendly, News Anchor, Storyteller, etc.) or write your own custom instructions for precise voice control.
+- **Translation Engine** — Translate text to 50+ languages via `gpt-4o` before synthesis, with markup tag preservation.
+- **Speaker Voices** — 11 voices: Alloy, Ash, Ballad, Coral, Echo, Fable, Nova, Onyx, Sage, Shimmer, Verse.
+- **Speed Control** — 0.25x to 4.0x speaking rate.
 - **Smart Markup Toolbar** — Click buttons to insert tags directly into your text:
-  - `[pause]` — silent break (configurable duration)
+  - `[pause]` — silent break (configurable duration, 0.1–5.0 seconds)
   - `[spell]...[/spell]` — letter-by-letter spelling
-  - `[emphasis]...[/emphasis]` — emphasized, stressed speech
+  - `[emphasis]...[/emphasis]` — emphasized, stressed speech (appends emphasis instructions to the TTS model)
 - **Automatic Text Normalization**:
   - Emails: `user@example.com` → *user at example dot com*
   - URLs: dots expanded to "dot" (only in URL context)
@@ -28,11 +36,19 @@ A Streamlit application that converts text to high-fidelity audio using OpenAI's
 
 | File | Purpose |
 |---|---|
-| `app.py` | Streamlit UI — sidebar, toolbar, audio player |
-| `processor.py` | Text normalization, translation, TTS, telephony filters |
+| `app.py` | Streamlit UI — sidebar controls, markup toolbar, audio player & download |
+| `processor.py` | Text normalization, translation (`gpt-4o`), TTS generation (`gpt-4o-mini-tts`), telephony filters |
 | `pyproject.toml` | `uv` dependency configuration |
 | `Dockerfile` | Azure Web App for Containers deployment |
 | `startup.sh` | Streamlit entrypoint on port 80 |
+
+### Pipeline
+
+```
+Input Text → [Translate (gpt-4o)] → Normalize → Chunk by [pause]
+  → Split [emphasis] segments → Generate TTS per segment (gpt-4o-mini-tts)
+  → Stitch audio → [Telephony filters] → Output (MP3/WAV)
+```
 
 ## Local Development
 

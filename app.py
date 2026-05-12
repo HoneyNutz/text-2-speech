@@ -166,7 +166,7 @@ text_input = st.text_area(
     key="text_widget",
     placeholder=(
         "Enter text here. Use the toolbar below to insert markup tags.\n"
-        "Example: Hello! [pause] My name is [spell]Alex[/spell] and I work at NASA."
+        "Example: Hello! [pause] My name is [spell]Alex[/spell] and am a Data Scientist."
     ),
 )
 
